@@ -3,6 +3,7 @@
 package wal
 
 import (
+	"os"
 	"path/filepath"
 
 	"github.com/prince776/go-dst-kit/dst"
@@ -10,8 +11,10 @@ import (
 )
 
 // worldFor returns the World the WAL runs in and DirPath relative to the
-// root of its filesystem. With no World it is the real World, rooted at
-// the volume holding DirPath, so DirPath may be any ordinary path.
+// root of its filesystem. With no World it is the real World rooted at
+// DirPath's parent (created if missing, as MkdirAll did), so DirPath may be
+// any ordinary path. (Rooted higher, os.Root refuses absolute symlinks on
+// the way, such as macOS's /var.)
 func worldFor(o Options) (*dst.World, string, error) {
 	if o.World != nil {
 		return o.World, o.DirPath, nil
@@ -20,10 +23,9 @@ func worldFor(o Options) (*dst.World, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	root := filepath.VolumeName(abs) + string(filepath.Separator)
-	rel, err := filepath.Rel(root, abs)
-	if err != nil {
+	parent := filepath.Dir(abs)
+	if err := os.MkdirAll(parent, os.ModePerm); err != nil { //dst:ok the real World's root
 		return nil, "", err
 	}
-	return realworld.New(realworld.Options{Dir: root}), rel, nil
+	return realworld.New(realworld.Options{Dir: parent}), filepath.Base(abs), nil
 }
