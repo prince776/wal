@@ -377,3 +377,37 @@ func TestWAL_TornTail(t *testing.T) {
 		destroyWAL(wal)
 	}
 }
+
+// A torn header whose missing bytes the read buffer still holds from the
+// previous block: those stale bytes become the chunk's length, here
+// 0xFFFF, past the end of the 32KB block. Reading must report the torn
+// chunk, not slice past the buffer (a panic, in Open's recovery).
+func TestWAL_TornHeaderStaleLength(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "wal-test-torn-header")
+	opts := Options{DirPath: dir, SegmentFileExt: ".SEG", SegmentSize: 32 * 1024 * 1024}
+	wal, err := Open(opts)
+	assert.Nil(t, err)
+	big := []byte(strings.Repeat("\xff", 40000)) // fills block 0 with 0xff bytes
+	_, err = wal.Write(big)
+	assert.Nil(t, err)
+	_, err = wal.Write([]byte("the torn write"))
+	assert.Nil(t, err)
+	assert.Nil(t, wal.Close())
+
+	// Leave only 3 bytes of the last chunk's header.
+	name := SegmentFileName(dir, opts.SegmentFileExt, 1)
+	stat, err := os.Stat(name)
+	assert.Nil(t, err)
+	assert.Nil(t, os.Truncate(name, stat.Size()-int64(chunkHeaderSize+len("the torn write"))+3))
+
+	wal, err = Open(opts)
+	assert.Nil(t, err)
+	defer destroyWAL(wal)
+	reader := wal.NewReader()
+	wal.SetIsStartupTraversal(true) // as rosedb's recovery reads
+	data, _, err := reader.Next()
+	assert.Nil(t, err)
+	assert.Equal(t, big, data)
+	_, _, err = reader.Next()
+	assert.ErrorIs(t, err, ErrInvalidCRC)
+}
