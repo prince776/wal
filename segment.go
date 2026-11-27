@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/prince776/go-dst-kit/dst"
 	"github.com/valyala/bytebufferpool"
 )
 
@@ -47,8 +48,9 @@ const (
 // The segment file is append-only, and the data is written in blocks.
 // Each block is 32KB, and the data is written in chunks.
 type segment struct {
+	w                  *dst.World
 	id                 SegmentID
-	fd                 *os.File
+	fd                 dst.File
 	currentBlockNumber uint32
 	currentBlockSize   uint32
 	closed             bool
@@ -101,12 +103,8 @@ func putBuffer(buf []byte) {
 }
 
 // openSegmentFile a new segment file.
-func openSegmentFile(dirPath, extName string, id uint32) (*segment, error) {
-	fd, err := os.OpenFile(
-		SegmentFileName(dirPath, extName, id),
-		os.O_CREATE|os.O_RDWR|os.O_APPEND,
-		fileModePerm,
-	)
+func openSegmentFile(w *dst.World, dirPath, extName string, id uint32) (*segment, error) {
+	fd, err := w.FS().OpenFile(SegmentFileName(dirPath, extName, id), os.O_CREATE|os.O_RDWR|os.O_APPEND, fileModePerm)
 
 	if err != nil {
 		return nil, err
@@ -119,6 +117,7 @@ func openSegmentFile(dirPath, extName string, id uint32) (*segment, error) {
 	}
 
 	return &segment{
+		w:                  w,
 		id:                 id,
 		fd:                 fd,
 		header:             make([]byte, chunkHeaderSize),
@@ -160,10 +159,12 @@ func (seg *segment) Remove() error {
 		}
 	}
 
-	return os.Remove(seg.fd.Name())
+	return seg.w.FS().Remove(seg.fd.Name(
+
+	// Close closes the segment file.
+	))
 }
 
-// Close closes the segment file.
 func (seg *segment) Close() error {
 	if seg.closed {
 		return nil

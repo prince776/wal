@@ -8,7 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
+
+	"github.com/prince776/go-dst-kit/dst"
 )
 
 const (
@@ -34,12 +35,14 @@ type WAL struct {
 	activeSegment     *segment               // active segment file, used for new incoming writes.
 	olderSegments     map[SegmentID]*segment // older segment files, only used for read.
 	options           Options
-	mu                sync.RWMutex
+	mu                dst.RWMutex
 	bytesWrite        uint32
 	renameIds         []SegmentID
 	pendingWrites     [][]byte
 	pendingSize       int64
-	pendingWritesLock sync.Mutex
+	pendingWritesLock dst.Mutex
+	w                 *dst.World // the World the WAL runs in
+	dir               string     // DirPath, relative to the World's filesystem
 }
 
 // Reader represents a reader for the WAL.
@@ -65,14 +68,18 @@ func Open(options Options) (*WAL, error) {
 		olderSegments: make(map[SegmentID]*segment),
 		pendingWrites: make([][]byte, 0),
 	}
+	var err error
+	if wal.w, wal.dir, err = worldFor(options); err != nil {
+		return nil, err
+	}
 
 	// create the directory if not exists.
-	if err := os.MkdirAll(options.DirPath, os.ModePerm); err != nil {
+	if err := wal.w.FS().MkdirAll(wal.dir, os.ModePerm); err != nil {
 		return nil, err
 	}
 
 	// iterate the dir and open all segment files.
-	entries, err := os.ReadDir(options.DirPath)
+	entries, err := wal.w.FS().ReadDir(wal.dir)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +100,7 @@ func Open(options Options) (*WAL, error) {
 
 	// empty directory, just initialize a new segment file.
 	if len(segmentIDs) == 0 {
-		segment, err := openSegmentFile(options.DirPath, options.SegmentFileExt,
+		segment, err := openSegmentFile(wal.w, wal.dir, options.SegmentFileExt,
 			initialSegmentFileID)
 		if err != nil {
 			return nil, err
@@ -104,7 +111,7 @@ func Open(options Options) (*WAL, error) {
 		sort.Ints(segmentIDs)
 
 		for i, segId := range segmentIDs {
-			segment, err := openSegmentFile(options.DirPath, options.SegmentFileExt,
+			segment, err := openSegmentFile(wal.w, wal.dir, options.SegmentFileExt,
 				uint32(segId))
 			if err != nil {
 				return nil, err
@@ -139,7 +146,7 @@ func (wal *WAL) OpenNewActiveSegment() error {
 		return err
 	}
 	// create a new segment file and set it as the active one.
-	segment, err := openSegmentFile(wal.options.DirPath, wal.options.SegmentFileExt,
+	segment, err := openSegmentFile(wal.w, wal.dir, wal.options.SegmentFileExt,
 		wal.activeSegment.id+1)
 	if err != nil {
 		return err
@@ -318,7 +325,7 @@ func (wal *WAL) rotateActiveSegment() error {
 		return err
 	}
 	wal.bytesWrite = 0
-	segment, err := openSegmentFile(wal.options.DirPath, wal.options.SegmentFileExt,
+	segment, err := openSegmentFile(wal.w, wal.dir, wal.options.SegmentFileExt,
 		wal.activeSegment.id+1)
 	if err != nil {
 		return err
@@ -477,9 +484,9 @@ func (wal *WAL) RenameFileExt(ext string) error {
 	defer wal.mu.Unlock()
 
 	renameFile := func(id SegmentID) error {
-		oldName := SegmentFileName(wal.options.DirPath, wal.options.SegmentFileExt, id)
-		newName := SegmentFileName(wal.options.DirPath, ext, id)
-		return os.Rename(oldName, newName)
+		oldName := SegmentFileName(wal.dir, wal.options.SegmentFileExt, id)
+		newName := SegmentFileName(wal.dir, ext, id)
+		return wal.w.FS().Rename(oldName, newName)
 	}
 
 	for _, id := range wal.renameIds {

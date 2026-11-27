@@ -1,6 +1,10 @@
 package wal
 
-import "os"
+import (
+	"os"
+
+	"github.com/prince776/go-dst-kit/dst"
+)
 
 // Options represents the configuration options for a Write-Ahead Log (WAL).
 type Options struct {
@@ -29,6 +33,11 @@ type Options struct {
 
 	// BytesPerSync specifies the number of bytes to write before calling fsync.
 	BytesPerSync uint32
+
+	// World is the World the WAL runs in: its files, locks and clock.
+	// Nil is the real World, and DirPath an ordinary path. With a World,
+	// DirPath is relative to the root of the World's filesystem.
+	World *dst.World
 }
 
 const (
