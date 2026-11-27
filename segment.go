@@ -115,6 +115,12 @@ func openSegmentFile(w *dst.World, dirPath, extName string, id uint32) (*segment
 	if err != nil {
 		return nil, fmt.Errorf("seek to the end of segment file %d%s failed: %v", id, extName, err)
 	}
+	if fix("segment-dir-sync") && offset == 0 {
+		// A new segment's name is durable only once its directory is synced.
+		if err := dst.SyncDir(w.FS(), dirPath); err != nil {
+			return nil, err
+		}
+	}
 
 	return &segment{
 		w:                  w,

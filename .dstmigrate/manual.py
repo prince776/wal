@@ -59,3 +59,19 @@ edit("segment.go", [
 s = open("segment_test.go").read()
 s = re.sub(r"\bopenSegmentFile\(", "openSegmentFileOS(", s)
 open("segment_test.go", "w").write(s)
+
+# Candidate fixes and re-inserted bugs, behind dstbugs switches (fix(),
+# bug(): always false without the dstbugs build tag).
+edit("segment.go", [
+    ('''		return nil, fmt.Errorf("seek to the end of segment file %d%s failed: %v", id, extName, err)
+	}
+''', '''		return nil, fmt.Errorf("seek to the end of segment file %d%s failed: %v", id, extName, err)
+	}
+	if fix("segment-dir-sync") && offset == 0 {
+		// A new segment's name is durable only once its directory is synced.
+		if err := dst.SyncDir(w.FS(), dirPath); err != nil {
+			return nil, err
+		}
+	}
+'''),
+])
