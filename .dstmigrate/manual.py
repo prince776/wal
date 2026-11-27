@@ -75,3 +75,17 @@ edit("segment.go", [
 	}
 '''),
 ])
+edit("wal.go", [
+    ("func (wal *WAL) rotateActiveSegment() error {\n	if err := wal.activeSegment.Sync(); err != nil {\n		return err\n	}\n",
+     "func (wal *WAL) rotateActiveSegment() error {\n	if !bug(\"no-sync-on-rotate\") {\n		if err := wal.activeSegment.Sync(); err != nil {\n			return err\n		}\n	}\n"),
+])
+edit("segment.go", [
+    ("		// header\n		header := block[chunkOffset : chunkOffset+chunkHeaderSize]\n",
+     "		if fix(\"truncate-torn-tail\") && chunkOffset+chunkHeaderSize > size {\n"
+     "			return nil, nil, ErrInvalidCRC // a torn header at the end of the file\n		}\n"
+     "		// header\n		header := block[chunkOffset : chunkOffset+chunkHeaderSize]\n"),
+    ("		// copy data\n		start := chunkOffset + chunkHeaderSize\n",
+     "		// copy data\n		start := chunkOffset + chunkHeaderSize\n"
+     "		if fix(\"truncate-torn-tail\") && start+int64(length) > size {\n"
+     "			return nil, nil, ErrInvalidCRC // a torn chunk at the end of the file\n		}\n"),
+])

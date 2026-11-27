@@ -321,8 +321,10 @@ func (wal *WAL) PendingWrites(data []byte) {
 
 // rotateActiveSegment create a new segment file and replace the activeSegment.
 func (wal *WAL) rotateActiveSegment() error {
-	if err := wal.activeSegment.Sync(); err != nil {
-		return err
+	if !bug("no-sync-on-rotate") {
+		if err := wal.activeSegment.Sync(); err != nil {
+			return err
+		}
 	}
 	wal.bytesWrite = 0
 	segment, err := openSegmentFile(wal.w, wal.dir, wal.options.SegmentFileExt,

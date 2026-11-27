@@ -443,6 +443,9 @@ func (seg *segment) readInternal(blockNumber uint32, chunkOffset int64) ([]byte,
 			}
 		}
 
+		if fix("truncate-torn-tail") && chunkOffset+chunkHeaderSize > size {
+			return nil, nil, ErrInvalidCRC // a torn header at the end of the file
+		}
 		// header
 		header := block[chunkOffset : chunkOffset+chunkHeaderSize]
 
@@ -451,6 +454,9 @@ func (seg *segment) readInternal(blockNumber uint32, chunkOffset int64) ([]byte,
 
 		// copy data
 		start := chunkOffset + chunkHeaderSize
+		if fix("truncate-torn-tail") && start+int64(length) > size {
+			return nil, nil, ErrInvalidCRC // a torn chunk at the end of the file
+		}
 		result = append(result, block[start:start+int64(length)]...)
 
 		// check sum
