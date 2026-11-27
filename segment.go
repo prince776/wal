@@ -105,7 +105,11 @@ func putBuffer(buf []byte) {
 
 // openSegmentFile a new segment file.
 func openSegmentFile(w *dst.World, dirPath, extName string, id uint32) (*segment, error) {
-	fd, err := w.FS().OpenFile(SegmentFileName(dirPath, extName, id), os.O_CREATE|os.O_RDWR|os.O_APPEND, fileModePerm)
+	fd, err := w.FS().OpenFile(
+		SegmentFileName(dirPath, extName, id),
+		os.O_CREATE|os.O_RDWR|os.O_APPEND,
+		fileModePerm,
+	)
 
 	if err != nil {
 		return nil, err
@@ -197,12 +201,10 @@ func (seg *segment) Remove() error {
 		}
 	}
 
-	return seg.w.FS().Remove(seg.fd.Name(
-
-	// Close closes the segment file.
-	))
+	return seg.w.FS().Remove(seg.fd.Name())
 }
 
+// Close closes the segment file.
 func (seg *segment) Close() error {
 	if seg.closed {
 		return nil
