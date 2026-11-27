@@ -89,3 +89,25 @@ edit("segment.go", [
      "		if fix(\"truncate-torn-tail\") && start+int64(length) > size {\n"
      "			return nil, nil, ErrInvalidCRC // a torn chunk at the end of the file\n		}\n"),
 ])
+# buffer-until-sync: appends wait in memory until Sync or Close (reads see
+# them), so a process crash loses acknowledged writes: for showing
+# rosedb's kill check fails.
+edit("segment.go", [
+    ("	startupBlock       *startupBlock\n",
+     "	startupBlock       *startupBlock\n	buffered           []byte // bug buffer-until-sync: appends not yet written\n"),
+    ("	// write the data into underlying file\n	if _, err := seg.fd.Write(buf.Bytes()); err != nil {\n		return err\n	}\n",
+     "	if bug(\"buffer-until-sync\") {\n		seg.buffered = append(seg.buffered, buf.Bytes()...)\n		seg.startupBlock.blockNumber = -1\n		return nil\n	}\n"
+     "	// write the data into underlying file\n	if _, err := seg.fd.Write(buf.Bytes()); err != nil {\n		return err\n	}\n"),
+    ("func (seg *segment) Sync() error {\n	if seg.closed {\n		return nil\n	}\n	return seg.fd.Sync()\n}",
+     "func (seg *segment) Sync() error {\n	if seg.closed {\n		return nil\n	}\n	if err := seg.flushBuffered(); err != nil {\n		return err\n	}\n	return seg.fd.Sync()\n}\n\n"
+     "func (seg *segment) flushBuffered() error {\n	if len(seg.buffered) == 0 {\n		return nil\n	}\n	_, err := seg.fd.Write(seg.buffered)\n	seg.buffered = nil\n	return err\n}\n\n"
+     "// readAt reads from the file, and past its end from the appends still\n// buffered (bug buffer-until-sync).\n"
+     "func (seg *segment) readAt(p []byte, off int64) (int, error) {\n	onDisk := seg.Size() - int64(len(seg.buffered))\n"
+     "	if len(seg.buffered) == 0 || off+int64(len(p)) <= onDisk {\n		return seg.fd.ReadAt(p, off)\n	}\n"
+     "	n := 0\n	if off < onDisk {\n		k, err := seg.fd.ReadAt(p[:onDisk-off], off)\n		if err != nil {\n			return k, err\n		}\n		n = k\n	}\n"
+     "	n += copy(p[n:], seg.buffered[off+int64(n)-onDisk:])\n	return n, nil\n}"),
+    ("func (seg *segment) Close() error {\n	if seg.closed {\n		return nil\n	}\n\n	seg.closed = true\n	return seg.fd.Close()\n}",
+     "func (seg *segment) Close() error {\n	if seg.closed {\n		return nil\n	}\n\n	seg.closed = true\n	if err := seg.flushBuffered(); err != nil {\n		return err\n	}\n	return seg.fd.Close()\n}"),
+    ("				_, err := seg.fd.ReadAt(block[0:size], offset)\n", "				_, err := seg.readAt(block[0:size], offset)\n"),
+    ("			if _, err := seg.fd.ReadAt(block[0:size], offset); err != nil {\n", "			if _, err := seg.readAt(block[0:size], offset); err != nil {\n"),
+])

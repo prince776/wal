@@ -56,6 +56,7 @@ type segment struct {
 	closed             bool
 	header             []byte
 	startupBlock       *startupBlock
+	buffered           []byte // bug buffer-until-sync: appends not yet written
 	isStartupTraversal bool
 }
 
@@ -153,7 +154,38 @@ func (seg *segment) Sync() error {
 	if seg.closed {
 		return nil
 	}
+	if err := seg.flushBuffered(); err != nil {
+		return err
+	}
 	return seg.fd.Sync()
+}
+
+func (seg *segment) flushBuffered() error {
+	if len(seg.buffered) == 0 {
+		return nil
+	}
+	_, err := seg.fd.Write(seg.buffered)
+	seg.buffered = nil
+	return err
+}
+
+// readAt reads from the file, and past its end from the appends still
+// buffered (bug buffer-until-sync).
+func (seg *segment) readAt(p []byte, off int64) (int, error) {
+	onDisk := seg.Size() - int64(len(seg.buffered))
+	if len(seg.buffered) == 0 || off+int64(len(p)) <= onDisk {
+		return seg.fd.ReadAt(p, off)
+	}
+	n := 0
+	if off < onDisk {
+		k, err := seg.fd.ReadAt(p[:onDisk-off], off)
+		if err != nil {
+			return k, err
+		}
+		n = k
+	}
+	n += copy(p[n:], seg.buffered[off+int64(n)-onDisk:])
+	return n, nil
 }
 
 // Remove removes the segment file.
@@ -177,6 +209,9 @@ func (seg *segment) Close() error {
 	}
 
 	seg.closed = true
+	if err := seg.flushBuffered(); err != nil {
+		return err
+	}
 	return seg.fd.Close()
 }
 
@@ -374,6 +409,11 @@ func (seg *segment) writeChunkBuffer(buf *bytebufferpool.ByteBuffer) error {
 		return errors.New("the current block size exceeds the maximum block size")
 	}
 
+	if bug("buffer-until-sync") {
+		seg.buffered = append(seg.buffered, buf.Bytes()...)
+		seg.startupBlock.blockNumber = -1
+		return nil
+	}
 	// write the data into underlying file
 	if _, err := seg.fd.Write(buf.Bytes()); err != nil {
 		return err
@@ -430,7 +470,7 @@ func (seg *segment) readInternal(blockNumber uint32, chunkOffset int64) ([]byte,
 			// is still smaller than 32KB, we must read it again because of the new writes.
 			if seg.startupBlock.blockNumber != int64(blockNumber) || size != blockSize {
 				// read block from segment file at the specified offset.
-				_, err := seg.fd.ReadAt(block[0:size], offset)
+				_, err := seg.readAt(block[0:size], offset)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -438,7 +478,7 @@ func (seg *segment) readInternal(blockNumber uint32, chunkOffset int64) ([]byte,
 				seg.startupBlock.blockNumber = int64(blockNumber)
 			}
 		} else {
-			if _, err := seg.fd.ReadAt(block[0:size], offset); err != nil {
+			if _, err := seg.readAt(block[0:size], offset); err != nil {
 				return nil, nil, err
 			}
 		}
