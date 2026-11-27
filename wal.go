@@ -501,3 +501,23 @@ func (wal *WAL) isFull(delta int64) bool {
 func (wal *WAL) maxDataWriteSize(size int64) int64 {
 	return chunkHeaderSize + size + (size/blockSize+1)*chunkHeaderSize
 }
+
+// TruncateActiveSegment cuts the active segment file at pos, the start of
+// a chunk (as Reader.CurrentChunkPosition returns it), so that writes
+// continue from there. It is for recovery: a write torn by a crash leaves
+// a partial chunk at the end of the log, which reads as ErrInvalidCRC and
+// would stay in the way of every later write.
+func (wal *WAL) TruncateActiveSegment(pos *ChunkPosition) error {
+	wal.mu.Lock()
+	defer wal.mu.Unlock()
+	seg := wal.activeSegment
+	if pos.SegmentId != seg.id {
+		return fmt.Errorf("truncate: the position is in segment %d, the active segment is %d", pos.SegmentId, seg.id)
+	}
+	if err := seg.fd.Truncate(int64(pos.BlockNumber)*blockSize + pos.ChunkOffset); err != nil {
+		return err
+	}
+	seg.currentBlockNumber, seg.currentBlockSize = pos.BlockNumber, uint32(pos.ChunkOffset)
+	seg.startupBlock.blockNumber = -1
+	return nil
+}

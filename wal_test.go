@@ -322,3 +322,58 @@ func TestWAL_RenameFileExt(t *testing.T) {
 		assert.Nil(t, err)
 	}
 }
+
+// A write torn by a crash leaves a partial chunk at the end of the active
+// segment: reading it reports ErrInvalidCRC (whether the cut is in the
+// chunk's data or its header), and TruncateActiveSegment at that chunk
+// drops it so that writes continue after the last whole chunk.
+func TestWAL_TornTail(t *testing.T) {
+	for _, cut := range []int64{30, 100 + chunkHeaderSize - 3} {
+		dir, _ := os.MkdirTemp("", "wal-test-torn-tail")
+		opts := Options{DirPath: dir, SegmentFileExt: ".SEG", SegmentSize: 32 * 1024 * 1024}
+		wal, err := Open(opts)
+		assert.Nil(t, err)
+		for i := 0; i < 5; i++ {
+			_, err := wal.Write([]byte(strings.Repeat(string(rune('a'+i)), 100)))
+			assert.Nil(t, err)
+		}
+		assert.Nil(t, wal.Close())
+
+		// Cut the last chunk short: only a prefix of the last write reached the disk.
+		name := SegmentFileName(dir, opts.SegmentFileExt, 1)
+		stat, err := os.Stat(name)
+		assert.Nil(t, err)
+		assert.Nil(t, os.Truncate(name, stat.Size()-cut))
+
+		wal, err = Open(opts)
+		assert.Nil(t, err)
+		reader := wal.NewReader()
+		for i := 0; i < 4; i++ {
+			data, _, err := reader.Next()
+			assert.Nil(t, err)
+			assert.Equal(t, strings.Repeat(string(rune('a'+i)), 100), string(data))
+		}
+		_, _, err = reader.Next()
+		assert.ErrorIs(t, err, ErrInvalidCRC, "cut %d", cut)
+		assert.Nil(t, wal.TruncateActiveSegment(reader.CurrentChunkPosition()))
+		_, err = wal.Write([]byte("after the tear"))
+		assert.Nil(t, err)
+		assert.Nil(t, wal.Close())
+
+		wal, err = Open(opts)
+		assert.Nil(t, err)
+		reader = wal.NewReader()
+		var got []string
+		for {
+			data, _, err := reader.Next()
+			if err == io.EOF {
+				break
+			}
+			assert.Nil(t, err)
+			got = append(got, string(data))
+		}
+		assert.Equal(t, 5, len(got), "cut %d", cut)
+		assert.Equal(t, "after the tear", got[len(got)-1], "cut %d", cut)
+		destroyWAL(wal)
+	}
+}
