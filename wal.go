@@ -333,7 +333,7 @@ func (wal *WAL) rotate(batch bool) error {
 		// commit meanwhile syncs only the new segment
 		old := wal.activeSegment
 		wal.w.Go(func() {
-			wal.w.Sleep(2 * time.Millisecond)
+			wal.w.Sleep(300 * time.Microsecond)
 			_ = old.Sync()
 		})
 	} else if !bug("no-sync-on-rotate") {
