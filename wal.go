@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
 )
@@ -321,7 +322,21 @@ func (wal *WAL) PendingWrites(data []byte) {
 
 // rotateActiveSegment create a new segment file and replace the activeSegment.
 func (wal *WAL) rotateActiveSegment() error {
-	if !bug("no-sync-on-rotate") {
+	return wal.rotate(false)
+}
+
+// rotate is rotateActiveSegment; batch says a batch's write forced it.
+func (wal *WAL) rotate(batch bool) error {
+	if batch && bug("rotate-sync-deferred") {
+		// planted: the old segment's fsync goes to a background flusher
+		// so that the write that rolled doesn't wait for it; a synced
+		// commit meanwhile syncs only the new segment
+		old := wal.activeSegment
+		wal.w.Go(func() {
+			wal.w.Sleep(2 * time.Millisecond)
+			_ = old.Sync()
+		})
+	} else if !bug("no-sync-on-rotate") {
 		if err := wal.activeSegment.Sync(); err != nil {
 			return err
 		}
@@ -357,7 +372,7 @@ func (wal *WAL) WriteAll() ([]*ChunkPosition, error) {
 
 	// if the active segment file is full, sync it and create a new one.
 	if wal.activeSegment.Size()+wal.pendingSize > wal.options.SegmentSize {
-		if err := wal.rotateActiveSegment(); err != nil {
+		if err := wal.rotate(true); err != nil {
 			return nil, err
 		}
 	}
